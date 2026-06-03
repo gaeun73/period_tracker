@@ -139,7 +139,7 @@ class StatusCard extends StatelessWidget {
       );
     }
 
-    // 전기 안전기: 마지막 생리 다음 날 ~ 가임기 시작 전날
+    // 전기 안전기: 현재 생리 세션 시작일 다음 날 ~ 가임기 시작 전날
     final earlyStart = model.lastPeriodStart!.add(const Duration(days: 1));
     final earlyEnd = model.fertileStart!.subtract(const Duration(days: 1));
 
