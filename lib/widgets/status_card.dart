@@ -84,50 +84,81 @@ class StatusCard extends StatelessWidget {
     required Color color,
   }) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(emoji, style: const TextStyle(fontSize: 20)),
         const SizedBox(width: 12),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppTheme.textLight,
-                fontWeight: FontWeight.w500,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.textLight,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 15,
-                color: color,
-                fontWeight: FontWeight.w700,
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                  height: 1.5,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );
   }
 
   Widget _safeRow(DateFormat fmt) {
-    String value;
     if (model.isIrregular) {
-      value = '불규칙 주기 (예측 불가)';
-    } else if (model.nextPeriodDate != null && model.fertileStart != null) {
-      // 안전기 = 현재 생리 종료 후 ~ 가임기 시작 전 + 예상 생리일 이후
-      final safeEnd = model.fertileStart!.subtract(const Duration(days: 1));
-      final sessions = model.lastPeriodStart;
-      if (sessions != null) {
-        value = '가임기 전: ~ ${fmt.format(safeEnd)}';
-      } else {
-        value = '기록 필요';
-      }
+      return _infoRow(
+        emoji: '☁️',
+        label: '예상 안전기',
+        value: '불규칙 주기 (예측 불가)',
+        color: AppTheme.safe,
+      );
+    }
+
+    if (model.fertileStart == null ||
+        model.fertileEnd == null ||
+        model.nextPeriodDate == null ||
+        model.lastPeriodStart == null) {
+      return _infoRow(
+        emoji: '☁️',
+        label: '예상 안전기',
+        value: '기록 필요',
+        color: AppTheme.safe,
+      );
+    }
+
+    // 전기 안전기: 마지막 생리 다음 날 ~ 가임기 시작 전날
+    final earlyStart = model.lastPeriodStart!.add(const Duration(days: 1));
+    final earlyEnd = model.fertileStart!.subtract(const Duration(days: 1));
+
+    // 후기 안전기: 가임기 끝난 다음 날 ~ 다음 생리 예정일 전날
+    final lateStart = model.fertileEnd!.add(const Duration(days: 1));
+    final lateEnd = model.nextPeriodDate!.subtract(const Duration(days: 1));
+
+    final hasEarly = earlyStart.isBefore(earlyEnd) || earlyStart == earlyEnd;
+    final hasLate = lateStart.isBefore(lateEnd) || lateStart == lateEnd;
+
+    String value;
+    if (hasEarly && hasLate) {
+      value = '전기  ${fmt.format(earlyStart)} ~ ${fmt.format(earlyEnd)}\n후기  ${fmt.format(lateStart)} ~ ${fmt.format(lateEnd)}';
+    } else if (hasEarly) {
+      value = '전기  ${fmt.format(earlyStart)} ~ ${fmt.format(earlyEnd)}';
+    } else if (hasLate) {
+      value = '후기  ${fmt.format(lateStart)} ~ ${fmt.format(lateEnd)}';
     } else {
-      value = '기록 필요';
+      value = '안전기 없음 (주기가 짧아요)';
     }
 
     return _infoRow(

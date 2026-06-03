@@ -196,9 +196,9 @@ class CycleModel {
     // 데이터 부족 or 유효 주기 없음 → 아무것도 표시 안 함
     if (nextPeriodDate == null) return DayStatus.none;
 
-    // ── 현재 생리 세션 기간 차단 ────────────────────
-    // 현재 진행 중인 생리 세션(마지막 세션)에 속한 날짜들 사이는
-    // 예상 생리·가임기·안전기 표시 안 함
+    // ── 현재 생리 세션 차단 ────────────────────────
+    // 현재 생리로 기록된 날짜는 이미 1순위에서 period로 처리됨
+    // 현재 세션 시작일 ~ 마지막 기록일 사이 미체크 날짜만 none 처리
     final sessions = _getSessions();
     if (sessions.isNotEmpty) {
       final currentSessionStart = sessions.last;
@@ -211,7 +211,8 @@ class CycleModel {
       final currentSessionEnd = currentSessionDates.isNotEmpty
           ? currentSessionDates.last
           : currentSessionStart;
-      if (!d.isBefore(currentSessionStart) && !d.isAfter(currentSessionEnd)) {
+      // 현재 세션 사이 날짜(미체크)만 none — 이후 날짜는 예측 표시 허용
+      if (d.isAfter(currentSessionStart) && d.isBefore(currentSessionEnd)) {
         return DayStatus.none;
       }
     }
@@ -262,13 +263,15 @@ class CycleModel {
     return periodDates.any((pd) => _toDate(pd) == _toDate(date));
   }
 
-  /// 생리 날짜들을 세션(7일 이상 간격)으로 분리한 시작일 목록 반환
+  /// 생리 날짜들을 세션(21일 이상 간격)으로 분리한 시작일 목록 반환
+  /// 생리 기간은 최대 7일이므로 21일 이상 차이나야 다른 생리 주기
+  /// → 생리를 오래 기록해도 같은 세션으로 처리되어 다음 생리 예정일 오류 방지
   List<DateTime> _getSessions() {
     final sorted = _sortedAsc;
     final sessions = <DateTime>[];
     for (final d in sorted) {
       final date = _toDate(d);
-      if (sessions.isEmpty || date.difference(sessions.last).inDays >= 7) {
+      if (sessions.isEmpty || date.difference(sessions.last).inDays >= 21) {
         sessions.add(date);
       }
     }
