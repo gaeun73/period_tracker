@@ -1,0 +1,246 @@
+import 'dart:math';
+
+/// 생리 주기 데이터 모델
+///
+/// 과학적 근거:
+/// - 평균 주기 계산: Treloar et al. (1967), Am J Obstet Gynecol
+/// - 가임기 6일 창: Wilcox et al. (1995), NEJM 333:1517-1521
+/// - 황체기 고정 14일: Baird et al. (정상 범위 12~16일, 앱 수준 단순화)
+/// - 불규칙 주기 기준: ACOG — 주기 변동 7일 이상
+/// - 정상 주기 범위: WHO 기준 21~35일
+/// - 정상 생리 기간: WHO 기준 3~7일
+
+class CycleModel {
+  final List<DateTime> periodDates;
+
+  /// 황체기 고정값
+  static const int lutealPhase = 14;
+
+  /// 가임기: 배란 전 5일 + 배란일 + 배란 후 1일 (Wilcox 1995)
+  static const int fertileDaysBefore = 5;
+  static const int fertileDaysAfter = 1;
+
+  /// 생리 기간 기본값 (사용자 미입력 시, WHO 기준 중간값)
+  static const int defaultPeriodDuration = 4;
+
+  /// 기본 주기 fallback — 데이터 부족 시에만 사용, 예측 표시는 하지 않음
+  static const int defaultCycleLength = 28;
+
+  /// 불규칙 주기 판단 기준: 표준편차 7일 이상 (ACOG)
+  static const double irregularThreshold = 7.0;
+
+  const CycleModel({required this.periodDates});
+
+  // ─────────────────────────────────────────
+  // 기본 getter
+  // ─────────────────────────────────────────
+
+  /// 최소 2회 기록이 있어야 예측 가능
+  bool get hasEnoughData => periodDates.length >= 2;
+
+  /// 정렬된 날짜 목록 (오름차순)
+  List<DateTime> get _sortedAsc =>
+      ([...periodDates]..sort((a, b) => a.compareTo(b)));
+
+  /// 마지막 생리 시작일
+  DateTime? get lastPeriodStart {
+    if (periodDates.isEmpty) return null;
+    return _sortedAsc.last;
+  }
+
+  DateTime get _lastPeriod => _sortedAsc.last;
+
+  // ─────────────────────────────────────────
+  // 주기 계산
+  // ─────────────────────────────────────────
+
+  /// 정상 범위(21~35일) 주기 목록 (최근 6개)
+  List<int> get _validCycles {
+    final sorted = _sortedAsc;
+    final cycles = <int>[];
+    for (int i = sorted.length - 1; i >= 1 && cycles.length < 6; i--) {
+      final diff = sorted[i].difference(sorted[i - 1]).inDays;
+      if (diff >= 21 && diff <= 35) cycles.add(diff);
+    }
+    return cycles;
+  }
+
+  /// 범위 밖(21~35일 외) 주기가 존재하는지
+  bool get hasOutOfRangeData {
+    if (periodDates.length < 2) return false;
+    final sorted = _sortedAsc;
+    for (int i = 1; i < sorted.length; i++) {
+      final diff = sorted[i].difference(sorted[i - 1]).inDays;
+      if (diff < 21 || diff > 35) return true;
+    }
+    return false;
+  }
+
+  /// 평균 주기 (유효 데이터가 없으면 null 반환 — fallback 28일 사용 안 함)
+  int? get averageCycleLengthOrNull {
+    final cycles = _validCycles;
+    if (cycles.isEmpty) return null;
+    return (cycles.reduce((a, b) => a + b) / cycles.length).round();
+  }
+
+  /// 평균 주기 (표시용 — 없으면 28 fallback)
+  int get averageCycleLength => averageCycleLengthOrNull ?? defaultCycleLength;
+
+  /// 주기 불규칙 여부 (표준편차 7일 이상, ACOG 기준)
+  bool get isIrregular {
+    final cycles = _validCycles;
+    if (cycles.length < 2) return false;
+    final avg = cycles.reduce((a, b) => a + b) / cycles.length;
+    final variance =
+        cycles.map((c) => pow(c - avg, 2)).reduce((a, b) => a + b) /
+            cycles.length;
+    return sqrt(variance) >= irregularThreshold;
+  }
+
+  // ─────────────────────────────────────────
+  // 예측 날짜
+  // ─────────────────────────────────────────
+
+  /// 다음 예상 생리 시작일
+  /// - 데이터 2회 미만이면 null
+  /// - 유효 주기 데이터 없으면 null
+  /// - 이미 기록된 생리일과 겹치는 경우 그 다음 주기로 넘어감 (연속 표시 방지)
+  DateTime? get nextPeriodDate {
+    if (!hasEnoughData) return null;
+    final avg = averageCycleLengthOrNull;
+    if (avg == null) return null;
+
+    DateTime candidate = _lastPeriod.add(Duration(days: avg));
+
+    // 후보 예상 생리일이 이미 기록된 생리일과 겹치면 계속 다음 주기로 넘김
+    bool overlaps = true;
+    while (overlaps) {
+      overlaps = false;
+      for (final pd in periodDates) {
+        final start = _toDate(pd);
+        final end = start.add(const Duration(days: defaultPeriodDuration));
+        final c = _toDate(candidate);
+        if (!c.isBefore(start) && !c.isAfter(end)) {
+          candidate = candidate.add(Duration(days: avg));
+          overlaps = true;
+          break;
+        }
+      }
+    }
+    return candidate;
+  }
+
+  /// 예상 배란일
+  DateTime? get ovulationDate {
+    if (nextPeriodDate == null) return null;
+    return nextPeriodDate!.subtract(const Duration(days: lutealPhase));
+  }
+
+  /// 예상 가임기 시작 (불규칙이면 null)
+  DateTime? get fertileStart {
+    if (ovulationDate == null || isIrregular) return null;
+    return ovulationDate!.subtract(const Duration(days: fertileDaysBefore));
+  }
+
+  /// 예상 가임기 종료 (불규칙이면 null)
+  DateTime? get fertileEnd {
+    if (ovulationDate == null || isIrregular) return null;
+    return ovulationDate!.add(const Duration(days: fertileDaysAfter));
+  }
+
+  // ─────────────────────────────────────────
+  // 상태 판단
+  // ─────────────────────────────────────────
+
+  /// 오늘이 현재 생리 기간 안인지
+  bool get isCurrentlyOnPeriod {
+    if (periodDates.isEmpty) return false;
+    final today = _toDate(DateTime.now());
+    final start = _toDate(_lastPeriod);
+    final end = start.add(const Duration(days: defaultPeriodDuration));
+    return !today.isBefore(start) && !today.isAfter(end);
+  }
+
+  /// 특정 날짜의 상태 반환
+  DayStatus getDayStatus(DateTime date) {
+    final d = _toDate(date);
+
+    // ── 1순위: 실제 기록된 생리일 ──────────────────
+    for (final pd in periodDates) {
+      final start = _toDate(pd);
+      final end = start.add(const Duration(days: defaultPeriodDuration));
+      if (!d.isBefore(start) && !d.isAfter(end)) {
+        return DayStatus.period;
+      }
+    }
+
+    // ── 예측 불가 조건 ──────────────────────────────
+    // 데이터 부족 or 유효 주기 없음 → 아무것도 표시 안 함
+    if (nextPeriodDate == null) return DayStatus.none;
+
+    // ── 현재 생리 연장 기간 판단 ────────────────────
+    // 마지막 생리 시작일 ~ 시작일+defaultPeriodDuration 사이는
+    // 예상 생리·가임기·안전기 모두 표시 안 함
+    final currentStart = _toDate(_lastPeriod);
+    final currentEnd =
+        currentStart.add(const Duration(days: defaultPeriodDuration));
+    if (!d.isBefore(currentStart) && !d.isAfter(currentEnd)) {
+      return DayStatus.none;
+    }
+
+    // ── 2순위: 가임기 (불규칙이면 표시 안 함) ───────
+    if (fertileStart != null && fertileEnd != null) {
+      final fs = _toDate(fertileStart!);
+      final fe = _toDate(fertileEnd!);
+      if (!d.isBefore(fs) && !d.isAfter(fe)) {
+        return DayStatus.fertile;
+      }
+    }
+
+    // ── 3순위: 예상 생리일 (다음 1회만) ────────────
+    final np = _toDate(nextPeriodDate!);
+    final npEnd = np.add(const Duration(days: defaultPeriodDuration));
+    if (!d.isBefore(np) && !d.isAfter(npEnd)) {
+      return DayStatus.expectedPeriod;
+    }
+
+    // ── 4순위: 안전기 (불규칙이면 표시 안 함) ───────
+    if (!isIrregular && !d.isBefore(currentStart)) {
+      return DayStatus.safe;
+    }
+
+    return DayStatus.none;
+  }
+
+  // ─────────────────────────────────────────
+  // 토글 / 유틸
+  // ─────────────────────────────────────────
+
+  CycleModel togglePeriodDate(DateTime date) {
+    final d = _toDate(date);
+    final exists =
+        periodDates.any((pd) => _toDate(pd) == d);
+    if (exists) {
+      return CycleModel(
+        periodDates:
+            periodDates.where((pd) => _toDate(pd) != d).toList(),
+      );
+    } else {
+      return CycleModel(periodDates: [...periodDates, d]);
+    }
+  }
+
+  bool isPeriodDate(DateTime date) {
+    return periodDates.any((pd) => _toDate(pd) == _toDate(date));
+  }
+
+  DateTime _toDate(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+}
+
+enum DayStatus {
+  none,
+  period,          // 실제 생리 중
+  expectedPeriod,  // 예상 생리일 (다음 1회만)
+  fertile,         // 가임기
+  safe,            // 안전기
+}
