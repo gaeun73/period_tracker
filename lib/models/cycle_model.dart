@@ -54,23 +54,25 @@ class CycleModel {
   // 주기 계산
   // ─────────────────────────────────────────
 
-  /// 정상 범위(21~35일) 주기 목록 (최근 6개)
+  /// 정상 범위(21~35일) 주기 목록 (최근 3개 — 최근 3개월 반영)
+  /// 세션 간격만 계산 — 같은 생리 내 연속 날짜 간격 제외
   List<int> get _validCycles {
-    final sorted = _sortedAsc;
+    final sessions = _getSessions();
     final cycles = <int>[];
-    for (int i = sorted.length - 1; i >= 1 && cycles.length < 6; i--) {
-      final diff = sorted[i].difference(sorted[i - 1]).inDays;
+    for (int i = sessions.length - 1; i >= 1 && cycles.length < 3; i--) {
+      final diff = sessions[i].difference(sessions[i - 1]).inDays;
       if (diff >= 21 && diff <= 35) cycles.add(diff);
     }
     return cycles;
   }
 
   /// 범위 밖(21~35일 외) 주기가 존재하는지
+  /// 세션(생리 시작일) 간격만 체크 — 같은 생리 내 연속 날짜는 제외
   bool get hasOutOfRangeData {
-    if (periodDates.length < 2) return false;
-    final sorted = _sortedAsc;
-    for (int i = 1; i < sorted.length; i++) {
-      final diff = sorted[i].difference(sorted[i - 1]).inDays;
+    final sessions = _getSessions();
+    if (sessions.length < 2) return false;
+    for (int i = 1; i < sessions.length; i++) {
+      final diff = sessions[i].difference(sessions[i - 1]).inDays;
       if (diff < 21 || diff > 35) return true;
     }
     return false;
@@ -102,25 +104,21 @@ class CycleModel {
   // ─────────────────────────────────────────
 
   /// 다음 예상 생리 시작일
-  /// - 현재 진행 중인 생리(마지막 기록)는 제외하고 그 이전 생리를 기준으로 계산
-  /// - 데이터 2회 미만이면 null
-  /// - 유효 주기 데이터 없으면 null
+  /// - 데이터 1회: 마지막 생리 시작일 + 28일 (기본값)
+  /// - 데이터 2회 이상: 현재 생리 시작일 + 실제 평균 주기
   DateTime? get nextPeriodDate {
-    if (!hasEnoughData) return null;
-    final avg = averageCycleLengthOrNull;
-    if (avg == null) return null;
+    if (periodDates.isEmpty) return null;
 
     final sessions = _getSessions();
 
-    // 세션이 2개 미만이면 예측 불가
-    if (sessions.length < 2) return null;
+    // 데이터 1회 — 28일 기본값으로 예측
+    if (sessions.length == 1) {
+      return sessions.first.add(const Duration(days: defaultCycleLength));
+    }
 
-    // 현재 진행 중인 생리 = 마지막 세션 → 제외
-    // 마지막 세션 이전 세션을 기준으로 다음 생리 예측
+    // 데이터 2회 이상 — 실제 평균 주기 사용
+    final avg = averageCycleLengthOrNull ?? defaultCycleLength;
     final currentPeriodStart = sessions.last;
-
-    // basePeriod + avg = 현재 생리 예정일 (이미 현재 생리로 확인됨)
-    // 현재 생리 시작일 기준으로 다음 주기를 계산
     return currentPeriodStart.add(Duration(days: avg));
   }
 
@@ -145,6 +143,34 @@ class CycleModel {
   // ─────────────────────────────────────────
   // 상태 판단
   // ─────────────────────────────────────────
+
+  /// 생리 예정일이 지났는데 아직 생리가 없는지 (지연 감지)
+  /// 예정일 +7일까지 기다린 후 알림 (단순 지연 허용 범위)
+  bool get isPeriodLate {
+    if (nextPeriodDate == null) return false;
+    final today = _toDate(DateTime.now());
+    final expectedDate = _toDate(nextPeriodDate!);
+    // 예정일 +7일 초과 && 해당 날짜에 생리 기록 없음
+    if (today.difference(expectedDate).inDays > 7) {
+      final hasNewPeriod = periodDates.any((pd) =>
+          !_toDate(pd).isBefore(expectedDate));
+      return !hasNewPeriod;
+    }
+    return false;
+  }
+
+  /// 현재 생리 세션이 7일을 초과하는지 (과다월경 감지)
+  bool get isHeavyBleeding {
+    final sessions = _getSessions();
+    if (sessions.isEmpty) return false;
+    final currentStart = sessions.last;
+    final currentDates = periodDates
+        .map(_toDate)
+        .where((pd) => !pd.isBefore(currentStart) &&
+            pd.difference(currentStart).inDays < 30)
+        .toList();
+    return currentDates.length > 7;
+  }
 
   /// 오늘이 현재 생리 기간 안인지
   bool get isCurrentlyOnPeriod {

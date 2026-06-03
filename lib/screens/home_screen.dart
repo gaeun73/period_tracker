@@ -347,7 +347,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           SizedBox(width: 8),
           Expanded(
             child: Text(
-              '예측은 통계적 추정값으로, 주기가 불규칙하면 정확도가 낮을 수 있어요. 피임·임신 계획은 전문의와 상담하세요.',
+              '이 앱의 예측은 통계적 추정값이에요. 피임 수단으로 절대 사용하지 마세요. 임신·피임 계획은 반드시 산부인과 전문의와 상담하세요.',
               style: TextStyle(
                 fontSize: 11,
                 color: AppTheme.textLight,
