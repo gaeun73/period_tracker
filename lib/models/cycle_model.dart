@@ -102,32 +102,26 @@ class CycleModel {
   // ─────────────────────────────────────────
 
   /// 다음 예상 생리 시작일
+  /// - 현재 진행 중인 생리(마지막 기록)는 제외하고 그 이전 생리를 기준으로 계산
   /// - 데이터 2회 미만이면 null
   /// - 유효 주기 데이터 없으면 null
-  /// - 이미 기록된 생리일과 겹치는 경우 그 다음 주기로 넘어감 (연속 표시 방지)
   DateTime? get nextPeriodDate {
     if (!hasEnoughData) return null;
     final avg = averageCycleLengthOrNull;
     if (avg == null) return null;
 
-    DateTime candidate = _lastPeriod.add(Duration(days: avg));
+    final sessions = _getSessions();
 
-    // 후보 예상 생리일이 이미 기록된 생리일과 겹치면 계속 다음 주기로 넘김
-    bool overlaps = true;
-    while (overlaps) {
-      overlaps = false;
-      for (final pd in periodDates) {
-        final start = _toDate(pd);
-        final end = start.add(const Duration(days: defaultPeriodDuration));
-        final c = _toDate(candidate);
-        if (!c.isBefore(start) && !c.isAfter(end)) {
-          candidate = candidate.add(Duration(days: avg));
-          overlaps = true;
-          break;
-        }
-      }
-    }
-    return candidate;
+    // 세션이 2개 미만이면 예측 불가
+    if (sessions.length < 2) return null;
+
+    // 현재 진행 중인 생리 = 마지막 세션 → 제외
+    // 마지막 세션 이전 세션을 기준으로 다음 생리 예측
+    final currentPeriodStart = sessions.last;
+
+    // basePeriod + avg = 현재 생리 예정일 (이미 현재 생리로 확인됨)
+    // 현재 생리 시작일 기준으로 다음 주기를 계산
+    return currentPeriodStart.add(Duration(days: avg));
   }
 
   /// 예상 배란일
@@ -165,11 +159,9 @@ class CycleModel {
   DayStatus getDayStatus(DateTime date) {
     final d = _toDate(date);
 
-    // ── 1순위: 실제 기록된 생리일 ──────────────────
+    // ── 1순위: 실제 기록된 생리일 (사용자가 직접 체크한 날만) ──────
     for (final pd in periodDates) {
-      final start = _toDate(pd);
-      final end = start.add(const Duration(days: defaultPeriodDuration));
-      if (!d.isBefore(start) && !d.isAfter(end)) {
+      if (_toDate(pd) == d) {
         return DayStatus.period;
       }
     }
@@ -178,14 +170,24 @@ class CycleModel {
     // 데이터 부족 or 유효 주기 없음 → 아무것도 표시 안 함
     if (nextPeriodDate == null) return DayStatus.none;
 
-    // ── 현재 생리 연장 기간 판단 ────────────────────
-    // 마지막 생리 시작일 ~ 시작일+defaultPeriodDuration 사이는
-    // 예상 생리·가임기·안전기 모두 표시 안 함
-    final currentStart = _toDate(_lastPeriod);
-    final currentEnd =
-        currentStart.add(const Duration(days: defaultPeriodDuration));
-    if (!d.isBefore(currentStart) && !d.isAfter(currentEnd)) {
-      return DayStatus.none;
+    // ── 현재 생리 세션 기간 차단 ────────────────────
+    // 현재 진행 중인 생리 세션(마지막 세션)에 속한 날짜들 사이는
+    // 예상 생리·가임기·안전기 표시 안 함
+    final sessions = _getSessions();
+    if (sessions.isNotEmpty) {
+      final currentSessionStart = sessions.last;
+      final currentSessionDates = periodDates
+          .map(_toDate)
+          .where((pd) => !pd.isBefore(currentSessionStart) &&
+              pd.difference(currentSessionStart).inDays < 7)
+          .toList()
+        ..sort((a, b) => a.compareTo(b));
+      final currentSessionEnd = currentSessionDates.isNotEmpty
+          ? currentSessionDates.last
+          : currentSessionStart;
+      if (!d.isBefore(currentSessionStart) && !d.isAfter(currentSessionEnd)) {
+        return DayStatus.none;
+      }
     }
 
     // ── 2순위: 가임기 (불규칙이면 표시 안 함) ───────
@@ -205,7 +207,7 @@ class CycleModel {
     }
 
     // ── 4순위: 안전기 (불규칙이면 표시 안 함) ───────
-    if (!isIrregular && !d.isBefore(currentStart)) {
+    if (!isIrregular && !d.isBefore(_toDate(_lastPeriod))) {
       return DayStatus.safe;
     }
 
@@ -232,6 +234,19 @@ class CycleModel {
 
   bool isPeriodDate(DateTime date) {
     return periodDates.any((pd) => _toDate(pd) == _toDate(date));
+  }
+
+  /// 생리 날짜들을 세션(7일 이상 간격)으로 분리한 시작일 목록 반환
+  List<DateTime> _getSessions() {
+    final sorted = _sortedAsc;
+    final sessions = <DateTime>[];
+    for (final d in sorted) {
+      final date = _toDate(d);
+      if (sessions.isEmpty || date.difference(sessions.last).inDays >= 7) {
+        sessions.add(date);
+      }
+    }
+    return sessions;
   }
 
   DateTime _toDate(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
